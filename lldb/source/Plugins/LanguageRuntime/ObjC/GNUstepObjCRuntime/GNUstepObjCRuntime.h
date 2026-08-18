@@ -83,9 +83,34 @@ public:
   TypeAndOrName FixUpDynamicType(const TypeAndOrName &type_and_or_name,
                                  ValueObject &static_value) override;
 
+  /// CreateExceptionSearchFilter is deliberately not overridden. Apple's
+  /// runtime narrows the filter to the module holding its throw entry point,
+  /// which it can because that is always libobjc.A.dylib. Ours is not always
+  /// in the runtime library: where clang routes @catch through the C++ ABI
+  /// the entry point is libstdc++'s __cxa_begin_catch, so the search has to
+  /// stay unrestricted.
   lldb::BreakpointResolverSP
   CreateExceptionResolver(const lldb::BreakpointSP &bkpt, bool catch_bp,
                           bool throw_bp) override;
+
+  void SetExceptionBreakpoints() override;
+
+  void ClearExceptionBreakpoints() override;
+
+  bool ExceptionBreakpointsAreSet() override;
+
+  bool ExceptionBreakpointsExplainStop(lldb::StopInfoSP stop_reason) override;
+
+  /// The object of the Objective-C exception being thrown on \p thread, or an
+  /// empty ValueObjectSP if the thread is not throwing one.
+  lldb::ValueObjectSP
+  GetExceptionObjectForThread(lldb::ThreadSP thread_sp) override;
+
+  /// Thread whose frames are the call stack recorded inside \p exception_sp,
+  /// for `thread exception`. gnustep-base captures it in -[NSException raise];
+  /// an exception raised by a bare `@throw` has none.
+  lldb::ThreadSP
+  GetBacktraceThreadFromException(lldb::ValueObjectSP exception_sp) override;
 
   lldb::ThreadPlanSP GetStepThroughTrampolinePlan(Thread &thread,
                                                   bool stop_others) override;
@@ -234,6 +259,13 @@ protected:
   /// symbol is not named after the class).
   lldb::TypeSP LookupClassTypeInDebugInfo(ConstString class_name);
 
+  /// Address of ivar \p ivar_name within the object at \p object_addr, found
+  /// through the runtime's metadata so that it works for a class whose ivars
+  /// the debug info does not describe - which is every gnustep-base class
+  /// behind GS_EXPOSE.
+  std::optional<lldb::addr_t> GetIvarAddress(lldb::addr_t object_addr,
+                                             llvm::StringRef ivar_name);
+
   /// Lazily-built FunctionCaller for a utility function that reproduces
   /// gnustep-base's `_NSPrintForDebugger` (NSDebug.m) using nothing but
   /// libobjc2's exported API, so `po` works whether or not Foundation is
@@ -242,6 +274,12 @@ protected:
   /// caller is owned by the utility function and stays valid for the
   /// runtime's life.
   FunctionCaller *GetObjectDescriptionCaller(ExecutionContext &exe_ctx);
+
+  /// Re-runs every exception breakpoint's resolver, so modules loaded before
+  /// this runtime existed are considered.
+  void ResolveExceptionBreakpoints();
+
+  bool m_swept_exception_breakpoints = false;
 
   lldb::ModuleSP m_objc_module_sp;
 
@@ -302,6 +340,10 @@ protected:
 
   /// Guards against a sweep that resolves a class re-entering the sweep.
   bool m_updating_isa_map = false;
+
+  /// The internal breakpoint used by ThreadPlanCallFunction to trap an
+  /// Objective-C exception while LLDB is running inferior code.
+  lldb::BreakpointSP m_objc_exception_bp_sp;
 
   EncodingToTypeSP m_encoding_to_type_sp;
 };
