@@ -14,6 +14,7 @@
 
 #include "Plugins/LanguageRuntime/ObjC/ObjCLanguageRuntime.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
@@ -21,6 +22,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <vector>
 
 namespace lldb_private {
 
@@ -50,6 +53,8 @@ public:
   llvm::StringRef GetPluginName() override { return GetPluginNameStatic(); }
 
   void ModulesDidLoad(const ModuleList &module_list) override;
+
+  void SymbolsDidLoad(const ModuleList &module_list) override;
 
   bool isA(const void *ClassID) const override {
     return ClassID == &ID || ObjCLanguageRuntime::isA(ClassID);
@@ -114,9 +119,7 @@ public:
   /// objc_msgSend unregistered.
   bool GetIRPasses(LLVMUserExpression::IRPasses &custom_passes) override;
 
-  /// gnustep-base implements the container-literal and boxed-expression
-  /// protocol methods, so @[...], @{...} and @(...) are available.
-  bool CalculateHasNewLiteralsAndIndexing() override { return true; }
+  bool CalculateHasNewLiteralsAndIndexing() override;
 
   TaggedPointerVendor *GetTaggedPointerVendor() override;
 
@@ -124,7 +127,31 @@ public:
 
   ClassDescriptorSP GetClassDescriptorFromISA(ObjCISA isa) override;
 
+  /// Lazily-built FunctionCaller for a utility function that resolves a
+  /// method implementation via libobjc2's
+  /// `IMP objc_msg_lookup(id receiver, SEL selector)`, used by the
+  /// step-through-trampoline plan. Returns nullptr on failure. The caller is
+  /// owned by the utility function and stays valid for the runtime's life.
+  FunctionCaller *GetMsgLookupFunctionCaller(Thread &thread);
+
+  /// True if building that wrapper failed at stop \p stop_id, in which case
+  /// stepping through dispatch is not attempted at that stop.
+  bool MsgLookupFailedAtStop(uint32_t stop_id);
+
+  /// Returns true if \p addr belongs to the module implementing the ObjC
+  /// runtime. Method lookups that resolve there reached either the forwarding
+  /// machinery or one of the runtime's own methods, neither of which has user
+  /// source to step into.
+  ///
+  /// Always false when the runtime is linked into the executable, where its
+  /// module is the program's own and the distinction cannot be drawn.
+  bool IsRuntimeInternalAddress(lldb::addr_t addr);
+
 protected:
+  /// Drops everything cached from looking symbols up in \p module_list, so
+  /// that modules, or symbols, that arrived since are seen.
+  void ForgetSymbolLookups(const ModuleList &module_list);
+
   // Call CreateInstance instead.
   GNUstepObjCRuntime(Process *process);
 
@@ -137,10 +164,18 @@ protected:
     bool is_sender;
   };
 
-  /// Returns the dispatch entry point whose first instruction is at \p pc, or
-  /// nullptr. The entry-point address table is resolved and cached on first
-  /// use.
-  const DispatchEntryPoint *FindDispatchEntryPoint(lldb::addr_t pc);
+  /// Returns the dispatch entry point whose first instruction is at \p pc, if
+  /// any. The entry-point address table is resolved on first use and dropped
+  /// when modules are loaded.
+  std::optional<DispatchEntryPoint> FindDispatchEntryPoint(lldb::addr_t pc);
+
+  /// The prefix clang gives the runtime's public class symbols, which differs
+  /// between object formats.
+  llvm::StringRef GetClassSymbolPrefix();
+
+  /// Adds every class statically defined by \p module_sp to the
+  /// ISA-to-descriptor map.
+  void AddClassesFromModule(const lldb::ModuleSP &module_sp);
 
   /// Finds a complete Objective-C interface type named \p class_name in the
   /// target's debug info. Used to attach a real type to a dynamic value when
@@ -157,15 +192,6 @@ protected:
   /// runtime's life.
   FunctionCaller *GetObjectDescriptionCaller(ExecutionContext &exe_ctx);
 
-public:
-  /// Lazily-built FunctionCaller for a utility function that resolves a
-  /// method implementation via libobjc2's
-  /// `IMP objc_msg_lookup(id receiver, SEL selector)`, used by the
-  /// step-through-trampoline plan. Returns nullptr on failure. The caller is
-  /// owned by the utility function and stays valid for the runtime's life.
-  FunctionCaller *GetMsgLookupFunctionCaller(Thread &thread);
-
-protected:
   lldb::ModuleSP m_objc_module_sp;
 
   /// Utility function wrapping the -description/-UTF8String pair; owns
@@ -179,17 +205,48 @@ protected:
   std::optional<uint32_t> m_description_failed_stop_id;
 
   /// Utility function wrapping objc_msg_lookup; owns m_msg_lookup_caller.
+  /// Guarded by m_msg_lookup_mutex, which is not held while the wrapper is
+  /// built: building it can run code in the inferior, which runs the
+  /// process's pre-resume actions, and those can ask for it again.
+  std::mutex m_msg_lookup_mutex;
   std::unique_ptr<UtilityFunction> m_msg_lookup_utility_up;
   FunctionCaller *m_msg_lookup_caller = nullptr;
+  bool m_msg_lookup_building = false;
+  /// As for m_description_failed_stop_id.
+  std::optional<uint32_t> m_msg_lookup_failed_stop_id;
 
-  llvm::SmallVector<DispatchEntryPoint, 5> m_dispatch_entry_points;
+  /// Guards the state that module and symbol notifications invalidate:
+  /// m_pending_modules, m_isa_map_dirty, the dispatch entry points and the
+  /// type caches. Those notifications can arrive on another thread than the
+  /// lookups that use the state - `target symbols add` while the process
+  /// runs, for one. It is never held across a symbol lookup, a memory read or
+  /// AddClass, so it cannot invert with the module list's lock.
+  std::mutex m_symbol_state_mutex;
+  /// Bumped by every invalidation, so a lookup made without the lock can tell
+  /// whether what it found is still current.
+  uint64_t m_symbol_generation = 0;
+  llvm::SmallVector<DispatchEntryPoint, 6> m_dispatch_entry_points;
   bool m_dispatch_entry_points_resolved = false;
 
   std::unique_ptr<GNUstepTaggedPointerVendor> m_tagged_pointer_vendor_up;
 
+  /// Classes named here have no debug info, so the search is not repeated.
+  std::set<ConstString> m_negative_type_cache;
+  /// Classes LookupClassTypeInDebugInfo found, so it does not search again.
+  llvm::DenseMap<ConstString, lldb::TypeWP> m_debug_info_type_cache;
+
+  /// Modules seen since the last ISA-to-descriptor map update, so only new
+  /// symbol tables have to be scanned. Weak, so that a module unloaded before
+  /// the next update is not kept alive for it.
+  std::vector<lldb::ModuleWP> m_pending_modules;
+  bool m_swept_all_modules = false;
+
   /// Set when new modules arrive; cleared once the ISA-to-descriptor map has
   /// been refreshed, so the symbol sweep only reruns after module changes.
   bool m_isa_map_dirty = true;
+
+  /// Guards against a sweep that resolves a class re-entering the sweep.
+  bool m_updating_isa_map = false;
 };
 
 } // namespace lldb_private
