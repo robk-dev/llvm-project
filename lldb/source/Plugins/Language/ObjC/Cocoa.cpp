@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Cocoa.h"
+#include "GNUstepFormatters.h"
 #include "NSString.h"
 #include "ObjCConstants.h"
 
@@ -45,6 +46,9 @@ bool lldb_private::formatters::NSBundleSummaryProvider(
   ObjCLanguageRuntime *runtime = ObjCLanguageRuntime::Get(*process_sp);
 
   if (!runtime)
+    return false;
+  // This reads Apple's Foundation layout, which gnustep-base does not share.
+  if (llvm::isa<GNUstepObjCRuntime>(runtime))
     return false;
 
   ObjCLanguageRuntime::ClassDescriptorSP descriptor(
@@ -97,6 +101,9 @@ bool lldb_private::formatters::NSTimeZoneSummaryProvider(
 
   if (!runtime)
     return false;
+  // This reads Apple's Foundation layout, which gnustep-base does not share.
+  if (llvm::isa<GNUstepObjCRuntime>(runtime))
+    return false;
 
   ObjCLanguageRuntime::ClassDescriptorSP descriptor(
       runtime->GetClassDescriptor(valobj));
@@ -145,6 +152,9 @@ bool lldb_private::formatters::NSNotificationSummaryProvider(
   ObjCLanguageRuntime *runtime = ObjCLanguageRuntime::Get(*process_sp);
 
   if (!runtime)
+    return false;
+  // This reads Apple's Foundation layout, which gnustep-base does not share.
+  if (llvm::isa<GNUstepObjCRuntime>(runtime))
     return false;
 
   ObjCLanguageRuntime::ClassDescriptorSP descriptor(
@@ -1189,6 +1199,11 @@ bool lldb_private::formatters::ObjCBooleanSummaryProvider(
 template <bool is_sel_ptr>
 bool lldb_private::formatters::ObjCSELSummaryProvider(
     ValueObject &valobj, Stream &stream, const TypeSummaryOptions &options) {
+  // libobjc2 overwrites a registered selector's name with its dispatch index,
+  // so the name is not readable through the pointer; hand those over.
+  if (IsGNUstepObjCRuntime(valobj))
+    return GNUstepObjCSELSummaryProvider<is_sel_ptr>(valobj, stream, options);
+
   lldb::ValueObjectSP valobj_sp;
 
   CompilerType charstar(valobj.GetCompilerType()
