@@ -181,6 +181,17 @@ bool GNUstepThreadPlanStepThroughObjCTrampoline::ShouldStop(Event *event_ptr) {
       return true;
     }
 
+    // A selector the class does not implement resolves to the runtime's
+    // forwarding machinery, which lives inside libobjc itself - as do the
+    // runtime's own internal method implementations. There is no user code to
+    // step into in either case, so stop here instead.
+    if (m_runtime.IsRuntimeInternalAddress(target_addr)) {
+      LLDB_LOG(log, "objc_msg_lookup resolved into the runtime itself "
+                    "(forwarding or an internal method), stopping.");
+      SetPlanComplete();
+      return true;
+    }
+
     LLDB_LOG(log, "Running to GNUstep ObjC method implementation: {0:x}",
              target_addr);
 
