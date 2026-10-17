@@ -1,6 +1,6 @@
 // REQUIRES: objc-gnustep
 //
-// RUN: %build %s --compiler=clang --objc-gnustep --output=%t
+// RUN: %build %inferior_target %s --compiler=clang --objc-gnustep --output=%t
 //
 // An expression that reads an ivar refers to the runtime's offset variable by
 // symbol. Normally the inferior exports it; remove it to reach the path that
@@ -13,7 +13,7 @@
 //
 // NOSYM-NOT: __objc_ivar_offset_Holder
 //
-// RUN: %lldb -b -o "breakpoint set -p \"break [h]ere\" -X main" -o "run" \
+// RUN: %lldb %inferior_abi -b -o "breakpoint set -p \"break [h]ere\" -X main" -o "run" \
 // RUN:          -o "expr holder->value" -o "expr holder->tail" -- %t.stripped \
 // RUN:     | FileCheck %s
 //

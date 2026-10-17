@@ -1,6 +1,6 @@
 // REQUIRES: objc-gnustep
 //
-// RUN: %build %s --compiler=clang --objc-gnustep --output=%t
+// RUN: %build %inferior_target %s --compiler=clang --objc-gnustep --output=%t
 
 #import "objc/runtime.h"
 
@@ -35,7 +35,7 @@ Widget *g_widget;
 // registered with the runtime. Without that it dispatches nowhere and the
 // send returns 0.
 //
-// RUN: %lldb -b -o "breakpoint set -n stop_here" -o "run" \
+// RUN: %lldb %inferior_abi -b -o "breakpoint set -n stop_here" -o "run" \
 // RUN:          -o "frame info" -o "expr (int)[g_widget twice:21]" \
 // RUN:          -- %t | FileCheck %s
 //
