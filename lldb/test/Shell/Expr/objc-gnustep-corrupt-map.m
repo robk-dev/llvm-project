@@ -1,6 +1,6 @@
 // REQUIRES: objc-gnustep
 //
-// RUN: %build %s --compiler=clang --objc-gnustep --output=%t
+// RUN: %build %inferior_target %s --compiler=clang --objc-gnustep --output=%t
 
 // The dictionary formatter takes GSIMap's layout from the debug info, which
 // belongs to the program being debugged. A bucket type far larger than
@@ -51,7 +51,7 @@ int main() {
   return d == 0; // break here
 }
 
-// RUN: %lldb -b -o "b objc-gnustep-corrupt-map.m:51" -o "run" \
+// RUN: %lldb %inferior_abi -b -o "b objc-gnustep-corrupt-map.m:51" -o "run" \
 // RUN:     -o "p d" -o "script print(lldb.frame.FindVariable('d').GetChildAtIndex(0).IsValid())" \
 // RUN:     -o "script print('still alive')" -- %t | FileCheck %s
 //
