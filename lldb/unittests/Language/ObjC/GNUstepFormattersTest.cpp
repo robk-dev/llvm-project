@@ -159,3 +159,15 @@ TEST(GNUstepFormattersTest, DatesRenderOnAnyHost) {
   EXPECT_EQ(GNUstepFormatDate(std::nan("")), std::nullopt);
   EXPECT_EQ(GNUstepFormatDate(HUGE_VAL), std::nullopt);
 }
+
+// GSIMap's bucket type comes from debug info or runtime encodings, and its
+// size sets how much each step of the walk reads, so only gnustep-base's own
+// layout is accepted.
+TEST(GNUstepFormattersTest, GSIMapBucketMustBeGnustepBases) {
+  EXPECT_TRUE(IsPlausibleGSIMapBucket(16, 8, /*pointer_size=*/8));
+  EXPECT_TRUE(IsPlausibleGSIMapBucket(8, 4, /*pointer_size=*/4));
+  EXPECT_FALSE(IsPlausibleGSIMapBucket((uint64_t(1) << 40) + 16, 8, 8));
+  EXPECT_FALSE(IsPlausibleGSIMapBucket(24, 8, 8));
+  EXPECT_FALSE(IsPlausibleGSIMapBucket(16, 0, 8));
+  EXPECT_FALSE(IsPlausibleGSIMapBucket(16, 8, 4));
+}
