@@ -44,9 +44,39 @@ class TestGNUstepDataFormatters(TestBase):
         )
 
     @skipIf(debug_info=["pdb"])  # CodeView cannot describe Objective-C
-    def test_others(self):
-        """nil and a custom object."""
+    def test_numbers(self):
+        """Tagged and boxed numbers print their value with a type prefix."""
         self.stop_at_end()
+        self.expect("frame variable -d run-target boolYes", substrs=["YES"])
+        self.expect("frame variable -d run-target smallInt", substrs=["(int)5"])
+        self.expect("frame variable -d run-target taggedInt", substrs=["(long)123456"])
+        self.expect("frame variable -d run-target negativeInt", substrs=["(long)-99"])
+        self.expect(
+            "frame variable -d run-target longLong",
+            substrs=["(long)9223372036854775807"],
+        )
+        self.expect(
+            "frame variable -d run-target unsignedLongLong",
+            substrs=["(int128_t)18446744073709551615"],
+        )
+        self.expect("frame variable -d run-target floatNumber", substrs=["(float)1.5"])
+        self.expect(
+            "frame variable -d run-target doubleNumber", substrs=["(double)3.14159"]
+        )
+        self.expect("frame variable -d run-target heapDouble", substrs=["(double)0.1"])
+
+    @skipIf(debug_info=["pdb"])  # CodeView cannot describe Objective-C
+    def test_others(self):
+        """NSData, NSDate, NSNull, nil and a custom object."""
+        self.stop_at_end()
+        self.expect("frame variable -d run-target data", substrs=["12 bytes"])
+        self.expect(
+            "frame variable -d run-target epoch", substrs=["2001-01-01 00:00:0"]
+        )
+        self.expect(
+            "frame variable -d run-target someDate", substrs=["2023-11-14 22:13:20 UTC"]
+        )
+        self.expect("frame variable -d run-target null", substrs=["<null>"])
         self.expect("frame variable -d run-target nilObject", substrs=["nil"])
         # A custom class: dynamic type plus formatted ivars, and its class
         # object is not itself presented as an instance.
@@ -59,6 +89,8 @@ class TestGNUstepDataFormatters(TestBase):
             substrs=[
                 "owner = ",
                 '@"Jane"',
+                "balance = ",
+                "(double)1234.5",
             ],
         )
         self.expect(
@@ -111,6 +143,10 @@ class TestGNUstepDataFormatters(TestBase):
             lldb.eDynamicCanRunTarget
         )
         self.assertEqual(greeting.GetSummary(), '@"Hi"')
+        number = frame.FindVariable("taggedInt").GetDynamicValue(
+            lldb.eDynamicCanRunTarget
+        )
+        self.assertEqual(number.GetSummary(), "(long)123456")
 
     @skipIf(debug_info=["pdb"])  # CodeView cannot describe Objective-C
     def test_po(self):
