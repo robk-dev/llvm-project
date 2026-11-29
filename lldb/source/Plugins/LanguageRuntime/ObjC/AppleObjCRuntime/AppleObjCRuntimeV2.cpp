@@ -1061,10 +1061,16 @@ protected:
     Process *process = m_exe_ctx.GetProcessPtr();
     ObjCLanguageRuntime *objc_runtime = ObjCLanguageRuntime::Get(*process);
     if (objc_runtime) {
+      // Describing a class can look up other classes. Iterate over a copy
+      // of the map, so that a runtime that adds the classes it looks up
+      // can't invalidate the iteration.
       auto iterators_pair = objc_runtime->GetDescriptorIteratorPair();
-      auto iterator = iterators_pair.first;
+      const std::vector<std::pair<ObjCLanguageRuntime::ObjCISA,
+                                  ObjCLanguageRuntime::ClassDescriptorSP>>
+          entries(iterators_pair.first, iterators_pair.second);
       auto &std_out = result.GetOutputStream();
-      for (; iterator != iterators_pair.second; iterator++) {
+      for (auto iterator = entries.begin(); iterator != entries.end();
+           iterator++) {
         if (iterator->second) {
           const char *class_name =
               iterator->second->GetClassName().AsCString("<unknown>");
