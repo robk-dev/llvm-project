@@ -1,0 +1,29 @@
+# A string summary's buffer size must not wrap around. With
+# target.max-string-summary-length set above 2^31, the summary of a char16_t
+# array of 2^31 + 8 elements got a 16-byte buffer, and then looked for
+# trailing zeros 4 GiB past its end. The array type stands in for a corrupt
+# length read from the inferior.
+
+# RUN: split-file %s %t
+# RUN: %clangxx_host -g %t/main.cpp -o %t.out
+# RUN: %lldb -x -b -s %t/commands.input %t.out -o exit 2>&1 | FileCheck %s
+
+# CHECK:      (lldb) frame variable --depth 0 *huge
+# CHECK-NEXT: (char16_t[2147483656]) *huge = Summary Unavailable
+# CHECK:      (lldb) frame variable text
+# CHECK-NEXT: (char16_t[6]) ::text = u"hello"
+
+#--- main.cpp
+
+char16_t text[] = u"hello";
+char16_t (*huge)[0x80000008] =
+    reinterpret_cast<char16_t (*)[0x80000008]>(&text);
+
+int main() { __builtin_debugtrap(); }
+
+#--- commands.input
+
+settings set target.max-string-summary-length 2147483656
+run
+frame variable --depth 0 *huge
+frame variable text

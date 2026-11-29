@@ -18,7 +18,9 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/ConvertUTF.h"
 
+#include <algorithm>
 #include <cctype>
+#include <limits>
 #include <locale>
 #include <memory>
 
@@ -267,13 +269,17 @@ static bool DumpEncodedBufferToStream(
   if (dump_options.GetQuote() != 0)
     stream.PutChar(dump_options.GetQuote());
   auto data(dump_options.GetData());
-  auto source_size(dump_options.GetSourceSize());
+  uint64_t source_size = dump_options.GetSourceSize();
   if (data.GetByteSize() && data.GetDataStart() && data.GetDataEnd()) {
-    const int bufferSPSize = data.GetByteSize();
+    const uint64_t bufferSPSize = data.GetByteSize();
     if (dump_options.GetSourceSize() == 0) {
       const int origin_encoding = 8 * sizeof(SourceDataType);
       source_size = bufferSPSize / (origin_encoding / 4);
     }
+    // The source size comes from the caller, and often from the inferior.
+    // Never walk past the end of the data it describes.
+    source_size =
+        std::min<uint64_t>(source_size, bufferSPSize / sizeof(SourceDataType));
 
     const SourceDataType *data_ptr =
         (const SourceDataType *)data.GetDataStart();
@@ -463,7 +469,12 @@ static bool ReadEncodedBufferAndDumpToStream(
     needs_zero_terminator = true;
   }
 
-  const int bufferSPSize = sourceSize * type_width;
+  // Compute the size in 64 bits, so that a large source size can't wrap it
+  // into a small buffer, and refuse a buffer whose size doesn't fit in an int.
+  const uint64_t buffer_size = static_cast<uint64_t>(sourceSize) * type_width;
+  if (buffer_size > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+    return false;
+  const int bufferSPSize = buffer_size;
   lldb::WritableDataBufferSP buffer_sp(new DataBufferHeap(bufferSPSize, 0));
 
   // Check if we got bytes. We never get any bytes if we have an empty
