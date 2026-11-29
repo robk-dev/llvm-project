@@ -4,6 +4,8 @@ permissions:
   contents: read
 
 on:
+  push:
+    branches: [ci/r8-pr4]
   workflow_dispatch:
   schedule:
     # Daily, to catch breakage from changes outside the paths below.
@@ -44,7 +46,7 @@ concurrency:
 
 jobs:
   check_lldb_gnustep:
-    if: github.repository_owner == 'llvm'
+    if: github.repository_owner == 'robk-dev'
     name: Test LLDB against GNUstep libobjc2
     runs-on: ubuntu-26.04
     timeout-minutes: 120
