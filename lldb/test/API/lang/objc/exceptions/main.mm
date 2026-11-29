@@ -34,6 +34,9 @@ int main(int argc, const char * argv[])
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
+    if (atoi(argv[1]) == 3)
+        @throw (id)nil; // What is thrown need not be an object.
+
     NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:@"some_value", @"some_key", nil];
     NSException *e1 = [[NSException alloc] initWithName:@"ExceptionName" reason:@"SomeReason" userInfo:info];
     NSException *e2;

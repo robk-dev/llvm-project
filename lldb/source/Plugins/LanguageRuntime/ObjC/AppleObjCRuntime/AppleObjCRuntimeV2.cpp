@@ -3642,7 +3642,12 @@ public:
                                                ConstString("exception"));
     exception = ValueObjectRecognizerSynthesizedValue::Create(
         *exception, eValueTypeVariableArgument);
-    exception = exception->GetDynamicValue(eDynamicDontRunTarget);
+    // What is thrown need not have a dynamic type (`@throw nil`, or a pointer
+    // that isn't an object). Keep the `void *` then: an empty value would be
+    // dereferenced by `frame variable`.
+    if (ValueObjectSP dynamic_sp =
+            exception->GetDynamicValue(eDynamicDontRunTarget))
+      exception = dynamic_sp;
 
     m_arguments = std::make_shared<ValueObjectList>();
     m_arguments->Append(exception);

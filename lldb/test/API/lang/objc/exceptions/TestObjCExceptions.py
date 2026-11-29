@@ -169,6 +169,39 @@ class ObjCExceptionsTestCase(TestBase):
 
     @skipIf(compiler="clang", compiler_version=["<", "13.0"])
     @expectedFailureAll(archs=["arm64e"])
+    def test_objc_exceptions_throw_nil(self):
+        """What is thrown need not have a dynamic type. The recognized
+        argument must still be a value."""
+        self.build()
+
+        target = self.dbg.CreateTarget(self.getBuildArtifact("a.out"))
+        self.assertTrue(target, VALID_TARGET)
+
+        # The launch puts the executable first, so this is argv[1].
+        launch_info = lldb.SBLaunchInfo(["3"])
+        launch_info.SetLaunchFlags(lldb.eLaunchFlagInheritTCCFromParent)
+        lldbutil.run_to_name_breakpoint(
+            self, "objc_exception_throw", launch_info=launch_info
+        )
+
+        self.expect(
+            "thread list",
+            substrs=["stopped", "stop reason = hit Objective-C exception"],
+        )
+        self.expect("frame variable", substrs=["(void *) exception = 0x"])
+
+        frame = self.frame()
+        opts = lldb.SBVariablesOptions()
+        opts.SetIncludeRecognizedArguments(True)
+        variables = frame.GetVariables(opts)
+        self.assertEqual(variables.GetSize(), 1)
+        exception = variables.GetValueAtIndex(0)
+        self.assertTrue(exception.IsValid())
+        self.assertEqual(exception.name, "exception")
+        self.assertEqual(exception.GetValueAsUnsigned(1), 0)
+
+    @skipIf(compiler="clang", compiler_version=["<", "13.0"])
+    @expectedFailureAll(archs=["arm64e"])
     def test_objc_exceptions_at_abort(self):
         self.build()
 
