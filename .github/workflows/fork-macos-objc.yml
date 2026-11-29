@@ -1,0 +1,129 @@
+# Fork-only, not for upstream. Upstream premerge builds LLDB on macOS but
+# skips its tests, so this runs the Objective-C ones on a GitHub macOS runner:
+#   fixes:  the upstream fixes' new tests, with and then without the source
+#           changes, plus the ObjC test directories with the fixes;
+#   series: the ObjC test directories at the GNUstep series' base and tip.
+name: "[fork-only] LLDB ObjC tests on macOS"
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ci/macos-validation]
+  workflow_dispatch:
+
+env:
+  BASE: 2e6a92abfd7671778a426c5a952b2048ea04d386
+  SERIES_TIP: dde507cc4594e74f74b56efcff90aa037da5ea68
+  OBJC_FILTER: "lang/objc|data-formatter-objc"
+  FIX_TESTS: "lang/objc/exceptions|lang/objc/class-table-dump"
+  FIX_SOURCES: >-
+    lldb/source/DataFormatters/StringPrinter.cpp
+    lldb/source/Plugins/LanguageRuntime/ObjC/AppleObjCRuntime/AppleObjCRuntimeV2.cpp
+
+jobs:
+  objc-macos:
+    if: github.repository_owner == 'robk-dev'
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [fixes]
+    name: ${{ matrix.job }}
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 8
+      - name: Set up
+        run: |
+          brew install ninja ccache swig
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install psutil pexpect packaging
+          sudo DevToolsSecurity -enable
+          sudo dseditgroup -o edit -a "$USER" -t user _developer
+          ccache -M 20G
+          sw_vers; xcodebuild -version; xcrun --show-sdk-path
+          mkdir -p "$RUNNER_TEMP/logs"
+      - name: Check out the series base
+        if: matrix.job == 'series'
+        run: |
+          git fetch --depth=1 origin "$SERIES_TIP"
+          git checkout -q "$BASE"
+      - name: Configure
+        run: |
+          cmake -G Ninja -S llvm -B build \
+            -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=ON \
+            -DLLVM_ENABLE_PROJECTS="clang;lldb" \
+            -DLLVM_TARGETS_TO_BUILD=AArch64 -DLLVM_CCACHE_BUILD=ON \
+            -DLLDB_USE_SYSTEM_DEBUGSERVER=ON -DLLDB_ENABLE_PYTHON=ON \
+            -DLLDB_INCLUDE_TESTS=ON \
+            -DPython3_EXECUTABLE="$RUNNER_TEMP/venv/bin/python3"
+      - name: Build
+        run: ninja -C build lldb-test-depends LLDBFormatterTests
+
+      # fixes: with the fixes (the checked-out commit), then without them.
+      - name: With the fixes
+        if: matrix.job == 'fixes'
+        run: |
+          L="$RUNNER_TEMP/logs"
+          build/tools/lldb/unittests/DataFormatter/LLDBFormatterTests \
+            > "$L/with-unittests.log" 2>&1 || true
+          tail -3 "$L/with-unittests.log"
+          build/bin/llvm-lit -v \
+            build/tools/lldb/test/Shell/Settings/TestStringSummaryLengthOverflow.test \
+            > "$L/with-shell.log" 2>&1 || true
+          tail -3 "$L/with-shell.log"
+          build/bin/llvm-lit -v --filter="$OBJC_FILTER" build/tools/lldb/test/API \
+            > "$L/with-api.log" 2>&1 || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):|^  [A-Z]' "$L/with-api.log" || true
+      - name: Without the fixes
+        if: matrix.job == 'fixes'
+        run: |
+          L="$RUNNER_TEMP/logs"
+          git checkout "$BASE" -- $FIX_SOURCES
+          git status --short
+          ninja -C build lldb-test-depends LLDBFormatterTests
+          build/tools/lldb/unittests/DataFormatter/LLDBFormatterTests \
+            --gtest_filter='StringPrinterTests.*' \
+            > "$L/without-unittests.log" 2>&1 || true
+          tail -3 "$L/without-unittests.log"
+          build/bin/llvm-lit -v \
+            build/tools/lldb/test/Shell/Settings/TestStringSummaryLengthOverflow.test \
+            > "$L/without-shell.log" 2>&1 || true
+          tail -3 "$L/without-shell.log"
+          build/bin/llvm-lit -v --filter="$FIX_TESTS" build/tools/lldb/test/API \
+            > "$L/without-api.log" 2>&1 || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):|^  [A-Z]' "$L/without-api.log" || true
+          git checkout HEAD -- $FIX_SOURCES
+
+      # series: the ObjC tests at the base, then at the tip.
+      - name: ObjC tests at the series base
+        if: matrix.job == 'series'
+        run: |
+          L="$RUNNER_TEMP/logs"
+          build/bin/llvm-lit -v --filter="$OBJC_FILTER" build/tools/lldb/test/API \
+            > "$L/base-api.log" 2>&1 || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):|^  [A-Z]' "$L/base-api.log" || true
+      - name: ObjC tests at the series tip
+        if: matrix.job == 'series'
+        run: |
+          L="$RUNNER_TEMP/logs"
+          git checkout -q "$SERIES_TIP"
+          ninja -C build lldb-test-depends
+          build/bin/llvm-lit -v --filter="$OBJC_FILTER" build/tools/lldb/test/API \
+            > "$L/tip-api.log" 2>&1 || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):|^  [A-Z]' "$L/tip-api.log" || true
+          cd "$L"
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):' base-api.log | sort > base.fail || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):' tip-api.log | sort > tip.fail || true
+          echo "Failing at the tip but not at the base:"
+          comm -13 base.fail tip.fail
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.job }}
+          path: ${{ runner.temp }}/logs
