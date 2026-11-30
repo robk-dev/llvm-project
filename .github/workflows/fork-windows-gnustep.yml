@@ -1,0 +1,106 @@
+# Fork-only: validates the GNUstep series on Windows, where Smart App Control
+# keeps the local machine from running a fresh LLVM build. Not for upstream.
+name: "[fork-only] LLDB GNUstep tests on Windows"
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'ci/windows-validation'
+
+jobs:
+  msvc:
+    name: Windows MSVC, GNUstep MSVC toolchain
+    runs-on: windows-2022
+    timeout-minutes: 345
+    env:
+      GNUSTEP_ZIP_URL: https://github.com/gnustep/tools-windows-msvc/releases/download/release-20250219/GNUstep-Windows-MSVC-x64-Release.zip
+      GNUSTEP_ZIP_SHA256: 530a1d8819835601a7556de96ab09a328cea48098e14e218210a62d7d8e45c91
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install tools
+        run: |
+          choco install -y --no-progress ninja swig make
+          python -m pip install --quiet psutil packaging pexpect
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: Install GNUstep (tools-windows-msvc release 2025-02-19)
+        run: |
+          Invoke-WebRequest $env:GNUSTEP_ZIP_URL -OutFile gnustep.zip
+          $hash = (Get-FileHash gnustep.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:GNUSTEP_ZIP_SHA256) { throw "unexpected GNUstep archive: $hash" }
+          Expand-Archive gnustep.zip -DestinationPath C:\
+          # gnustep-base 1.31.0 declares an ivar __block, which recent clang
+          # rejects; the qualifier means nothing on an ivar (as in
+          # lldb/utils/ci/build-gnustep.sh).
+          $h = 'C:\GNUstep\x64\Release\include\Foundation\NSBackgroundActivityScheduler.h'
+          (Get-Content $h) -replace '^  BLOCK_SCOPE GSScheduledBlock _block;$', '  GSScheduledBlock _block;' | Set-Content $h
+          if (Select-String -Path $h -Pattern 'BLOCK_SCOPE GSScheduledBlock' -Quiet) { throw 'header fix did not apply' }
+          Get-ChildItem C:\GNUstep\x64\Release\bin\*.dll | Select-Object Name
+      - name: Setup sccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          max-size: 4G
+          key: lldb-gnustep-windows-msvc
+          variant: sccache
+      - name: Configure
+        run: |
+          $py = (Get-Command python).Source
+          cmake -G Ninja -S llvm -B build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DLLVM_ENABLE_ASSERTIONS=ON `
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+            -DLLVM_ENABLE_LLD=ON `
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
+            -DLLVM_ENABLE_PROJECTS="clang;lldb;lld" `
+            -DCLANG_ENABLE_CIR=OFF `
+            -DLLVM_TARGETS_TO_BUILD=X86 `
+            -DLLVM_PARALLEL_LINK_JOBS=2 `
+            -DLLDB_ENABLE_PYTHON=ON -DPython3_EXECUTABLE="$py" `
+            -DLLDB_TEST_OBJC_GNUSTEP=On `
+            -DLLDB_TEST_OBJC_GNUSTEP_DIR=C:/GNUstep/x64/Release `
+            -DLLDB_TEST_OBJC_GNUSTEP_BASE_DIR=C:/GNUstep/x64/Release `
+            -DLLDB_TEST_TRIPLE=x86_64-pc-windows-msvc
+      - name: Build
+        run: |
+          ninja -C build lldb lldb-test clang lld FileCheck count not split-file `
+            llvm-config llvm-nm llvm-objcopy llvm-strip `
+            LanguageRuntimeObjCGNUstepTests LanguageObjCTests
+          sccache --show-stats
+      - name: Unit tests
+        run: |
+          build\tools\lldb\unittests\LanguageRuntime\ObjC\GNUstepObjCRuntime\LanguageRuntimeObjCGNUstepTests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build\tools\lldb\unittests\Language\ObjC\LanguageObjCTests.exe
+      - name: GNUstep tests
+        run: |
+          # Makefile.rules needs coreutils (dirname, pwd, cp).
+          $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH"
+          python build\bin\llvm-lit.py -v --filter=objc-gnustep `
+            build\tools\lldb\test\Shell build\tools\lldb\test\API 2>&1 | Tee-Object lit-msvc.log
+          $bad = Select-String -Path lit-msvc.log -Pattern '^(FAIL|UNRESOLVED|XPASS): '
+          Select-String -Path lit-msvc.log -Pattern '^(UNSUPPORTED|SKIPPED): '
+          if ($bad) { $bad; exit 1 }
+          if (-not (Select-String -Path lit-msvc.log -Pattern '^PASS: ' -Quiet)) { throw 'no test passed' }
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msvc-logs
+          path: |
+            lit-msvc.log
+            build/tools/lldb/test/**/Output/**/*.log
+          if-no-files-found: ignore
