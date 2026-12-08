@@ -129,7 +129,10 @@ bool lldb_private::formatters::GNUstepNSArraySummaryProvider(
 SyntheticChildrenFrontEnd *
 lldb_private::formatters::GNUstepNSArraySyntheticFrontEndCreator(
     CXXSyntheticChildren *, lldb::ValueObjectSP valobj_sp) {
-  if (!valobj_sp || !IsGNUstepObjCRuntime(*valobj_sp))
+  // The abstract Foundation formatter can also send user subclasses here.
+  // Decline unknown layouts so the debugger can show their real children.
+  if (!valobj_sp ||
+      !GNUstepClassMatches(*valobj_sp, {"GSArray", "GSInlineArray", "GSMutableArray"}))
     return nullptr;
   return new GNUstepNSArraySyntheticFrontEnd(valobj_sp);
 }

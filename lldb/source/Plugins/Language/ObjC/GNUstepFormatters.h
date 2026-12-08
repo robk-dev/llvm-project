@@ -27,6 +27,7 @@
 #include "lldb/DataFormatters/TypeSummary.h"
 #include "lldb/DataFormatters/TypeSynthetic.h"
 #include "lldb/ValueObject/ValueObject.h"
+#include "llvm/ADT/ArrayRef.h"
 #include "lldb/lldb-forward.h"
 
 #include <optional>
@@ -37,6 +38,10 @@ namespace formatters {
 
 /// True if the process debugging \p valobj uses the GNUstep libobjc2 runtime.
 bool IsGNUstepObjCRuntime(ValueObject &valobj);
+
+/// Whether the runtime class of the object matches a supported layout.
+bool GNUstepClassMatches(ValueObject &valobj,
+                         llvm::ArrayRef<llvm::StringRef> names);
 
 /// Registers all GNUstep formatters into the shared "objc" category, keyed
 /// by gnustep-base's concrete class names so they are picked up through the

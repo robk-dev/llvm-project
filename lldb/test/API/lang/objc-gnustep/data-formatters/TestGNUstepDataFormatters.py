@@ -127,6 +127,25 @@ class TestGNUstepDataFormatters(TestBase):
         )
 
     @skipIf(debug_info=["pdb"])  # CodeView cannot describe Objective-C
+    def test_custom_collection_children(self):
+        self.stop_at_end()
+        for name, sentinel in (
+            ("userArray", 41),
+            ("userDictionary", 42),
+            ("userSet", 43),
+        ):
+            with self.subTest(name=name):
+                # The abstract Foundation registration still matches the
+                # static type, but its synthetic creator must decline.
+                value = self.frame().FindVariable(name, lldb.eNoDynamicValues)
+                self.assertTrue(value.IsValid())
+                self.assertFalse(value.IsSynthetic())
+                value = value.GetDynamicValue(lldb.eDynamicCanRunTarget)
+                child = value.GetChildMemberWithName("sentinel")
+                self.assertSuccess(child.GetError())
+                self.assertEqual(child.GetValueAsSigned(-1), sentinel)
+
+    @skipIf(debug_info=["pdb"])  # CodeView cannot describe Objective-C
     def test_sparse_dictionary(self):
         """A table with far more buckets than entries still has children."""
         self.stop_at_end()

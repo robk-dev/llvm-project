@@ -390,7 +390,12 @@ bool lldb_private::formatters::GNUstepNSSetSummaryProvider(
 SyntheticChildrenFrontEnd *
 lldb_private::formatters::GNUstepNSDictionarySyntheticFrontEndCreator(
     CXXSyntheticChildren *, lldb::ValueObjectSP valobj_sp) {
-  if (!valobj_sp || !IsGNUstepObjCRuntime(*valobj_sp))
+  // The abstract Foundation formatter can also send user subclasses here.
+  // Decline unknown layouts so the debugger can show their real children.
+  if (!valobj_sp ||
+      !GNUstepClassMatches(
+          *valobj_sp, {"GSDictionary", "GSMutableDictionary",
+                       "GSCachedDictionary"}))
     return nullptr;
   return new GNUstepMapSyntheticFrontEnd(valobj_sp, /*is_dictionary=*/true);
 }
@@ -398,7 +403,10 @@ lldb_private::formatters::GNUstepNSDictionarySyntheticFrontEndCreator(
 SyntheticChildrenFrontEnd *
 lldb_private::formatters::GNUstepNSSetSyntheticFrontEndCreator(
     CXXSyntheticChildren *, lldb::ValueObjectSP valobj_sp) {
-  if (!valobj_sp || !IsGNUstepObjCRuntime(*valobj_sp))
+  // The abstract Foundation formatter can also send user subclasses here.
+  // Decline unknown layouts so the debugger can show their real children.
+  if (!valobj_sp ||
+      !GNUstepClassMatches(*valobj_sp, {"GSSet", "GSMutableSet", "GSCountedSet"}))
     return nullptr;
   return new GNUstepMapSyntheticFrontEnd(valobj_sp, /*is_dictionary=*/false);
 }

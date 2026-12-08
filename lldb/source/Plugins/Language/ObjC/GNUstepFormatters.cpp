@@ -20,6 +20,7 @@
 #include "lldb/Utility/Stream.h"
 #include "lldb/Utility/StreamString.h"
 #include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FormatVariadic.h"
 
@@ -36,6 +37,20 @@ bool lldb_private::formatters::IsGNUstepObjCRuntime(ValueObject &valobj) {
     return false;
   return llvm::isa_and_nonnull<GNUstepObjCRuntime>(
       ObjCLanguageRuntime::Get(*process_sp));
+}
+
+bool lldb_private::formatters::GNUstepClassMatches(
+    ValueObject &valobj, llvm::ArrayRef<llvm::StringRef> names) {
+  ProcessSP process_sp = valobj.GetProcessSP();
+  if (!process_sp)
+    return false;
+  auto *runtime = llvm::dyn_cast_or_null<GNUstepObjCRuntime>(
+      ObjCLanguageRuntime::Get(*process_sp));
+  if (!runtime)
+    return false;
+  auto descriptor = runtime->GetClassDescriptor(valobj);
+  return descriptor && descriptor->IsValid() &&
+         llvm::is_contained(names, descriptor->GetClassName().GetStringRef());
 }
 
 ValueObjectSP lldb_private::formatters::GNUstepGetIvar(ValueObject &valobj,
