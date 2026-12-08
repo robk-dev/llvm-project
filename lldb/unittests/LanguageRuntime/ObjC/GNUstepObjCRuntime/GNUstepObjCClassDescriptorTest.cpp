@@ -719,17 +719,14 @@ TEST_P(GNUstepIvarTest, RejectsIvarOutsideTheObject) {
   EXPECT_EQ(descriptor.GetNumIVars(), 0u);
 }
 
-// Between class_addIvar and objc_registerClassPair, libobjc2 stores the
-// offset inline in the pointer field (runtime.c), so it is a small integer
-// masquerading as a pointer rather than something safe to dereference.
-TEST_P(GNUstepIvarTest, RejectsInlineOffsetMasqueradingAsPointer) {
-  // Only one class is laid out per test: Process caches the memory it reads,
-  // so writing a second variant over the same addresses would be masked by
-  // the first descriptor's reads. ReadsIvars covers the accepted shape.
+// An offset pointer must be int32_t-aligned even when it is readable and
+// the bytes there would form a valid offset.
+TEST_P(GNUstepIvarTest, RejectsMisalignedOffsetPointer) {
+  constexpr addr_t misaligned = FakeProcess::g_base_addr + 0x41;
+  GetProcess().WriteInteger(misaligned, 4, sizeof(int32_t));
   const IvarSpec ivars[] = {{"_a", "i", 0, 4}};
-  GNUstepObjCClassDescriptor broken =
-      MakeClassWithIvars(ivars, 16, g_flag_resolved, 0, 0,
-                         /*inline_offset_value=*/3);
+  GNUstepObjCClassDescriptor broken = MakeClassWithIvars(
+      ivars, 16, g_flag_resolved, 0, 0, /*inline_offset_value=*/misaligned);
   EXPECT_EQ(broken.GetNumIVars(), 0u);
 }
 

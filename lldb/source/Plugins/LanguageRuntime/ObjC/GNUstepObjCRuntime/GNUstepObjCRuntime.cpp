@@ -1750,13 +1750,13 @@ ObjCLanguageRuntime::ObjCISA GNUstepObjCRuntime::GetISA(ConstString name) {
   ClassDescriptorSP descriptor_sp = GetClassDescriptorFromISA(isa);
   // The image may have been unloaded and the address reused since.
   if (!descriptor_sp || descriptor_sp->GetClassName() != name) {
-    m_unresolved_classes.erase(it);
+    m_unresolved_classes.erase(name);
     return 0;
   }
   if (!static_cast<GNUstepObjCClassDescriptor *>(descriptor_sp.get())
            ->IsResolved())
     return 0;
-  m_unresolved_classes.erase(it);
+  m_unresolved_classes.erase(name);
   return isa;
 }
 
