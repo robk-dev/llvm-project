@@ -352,7 +352,8 @@ clang::QualType GNUstepObjCTypeEncodingParser::BuildObjCObjectPointerType(
     // another name, the closer or the end follows. Without member names it
     // is always a class name, which keeps `{Foo=@"NSString"i}` right.
     if (m_named_members && !type.empty() && type.front() != '"' &&
-        type.front() != _C_STRUCT_E && type.front() != _C_UNION_E) {
+        type.front() != _C_STRUCT_E && type.front() != _C_UNION_E &&
+        type.front() != _C_ARY_E) {
       type = before_name;
       return ast_ctx.getObjCIdType();
     }

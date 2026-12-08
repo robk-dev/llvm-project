@@ -221,6 +221,7 @@ TEST_P(GNUstepTypeEncodingParserTest, NamedMembersAfterAnObject) {
   EXPECT_EQ(field_name("{S=\"a\"@\"b\"i}", 1), "b");
   EXPECT_EQ(field_name("{T=\"a\"@\"NSString\"\"b\"i}", 1), "b");
   EXPECT_EQ(field_name("{T=\"a\"@\"NSString\"}", 0), "a");
+  EXPECT_EQ(field_name(R"({S="a"[2@"NSString"]"b"i})", 1), "b");
   // Without member names it is always the class: `i` is the next member.
   CompilerType unnamed =
       m_parser->RealizeType(*m_ast_sp, "{U=@\"NSString\"i}", false);
