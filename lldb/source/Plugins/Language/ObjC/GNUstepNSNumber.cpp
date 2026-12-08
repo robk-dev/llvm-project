@@ -98,24 +98,37 @@ bool lldb_private::formatters::GNUstepNSNumberSummaryProvider(
     return false;
 
   if (class_name == "NSBoolNumber") {
-    stream.PutCString(value_sp->GetValueAsUnsigned(0) ? "YES" : "NO");
+    bool success = false;
+    const uint64_t value = value_sp->GetValueAsUnsigned(0, &success);
+    if (!success)
+      return false;
+    stream.PutCString(value ? "YES" : "NO");
     return true;
   }
   if (class_name == "NSIntNumber") {
-    PrintWithHint(stream, lang, "NSNumber:int", "%d",
-                  static_cast<int>(value_sp->GetValueAsSigned(0)));
+    bool success = false;
+    const int64_t value = value_sp->GetValueAsSigned(0, &success);
+    if (!success)
+      return false;
+    PrintWithHint(stream, lang, "NSNumber:int", "%d", static_cast<int>(value));
     return true;
   }
   if (class_name == "NSLongLongNumber") {
-    PrintWithHint(stream, lang, "NSNumber:long", "%" PRId64,
-                  value_sp->GetValueAsSigned(0));
+    bool success = false;
+    const int64_t value = value_sp->GetValueAsSigned(0, &success);
+    if (!success)
+      return false;
+    PrintWithHint(stream, lang, "NSNumber:long", "%" PRId64, value);
     return true;
   }
   if (class_name == "NSUnsignedLongLongNumber") {
+    bool success = false;
+    const uint64_t value = value_sp->GetValueAsUnsigned(0, &success);
+    if (!success)
+      return false;
     // NSNumber has no unsigned type hint; Apple's provider prints values that
     // do not fit a signed 64-bit integer as int128_t, so do the same.
-    PrintWithHint(stream, lang, "NSNumber:int128_t", "%" PRIu64,
-                  value_sp->GetValueAsUnsigned(0));
+    PrintWithHint(stream, lang, "NSNumber:int128_t", "%" PRIu64, value);
     return true;
   }
   if (class_name == "NSFloatNumber" || class_name == "NSDoubleNumber") {
