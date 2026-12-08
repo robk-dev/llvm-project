@@ -52,6 +52,8 @@ public:
   size_t DoReadMemory(const ProcessAddress &process_addr, void *buf,
                       size_t size, Status &error) override {
     const addr_t vm_addr = process_addr.GetValue();
+    if (vm_addr < g_base_addr)
+      ++m_low_address_reads;
     if (vm_addr < g_base_addr || vm_addr >= g_base_addr + m_memory.size()) {
       error = Status::FromErrorString("address is not mapped");
       return 0;
@@ -88,6 +90,7 @@ public:
     m_memory_cache.Flush(addr, count);
   }
 
+  unsigned m_low_address_reads = 0;
   std::vector<uint8_t> m_memory;
 };
 
@@ -309,6 +312,11 @@ TEST_P(GNUstepClassDescriptorTest, RejectsUnmappedAddress) {
 }
 
 TEST_P(GNUstepClassDescriptorTest, RejectsMisalignedAddress) {
+  GetProcess().WriteCString(g_name_addr, "Derived");
+  WriteClass(g_class_addr + 1, g_metaclass_addr, g_superclass_addr, g_name_addr,
+             g_flag_resolved, 42);
+  WriteClass(g_metaclass_addr, g_metaclass_addr, 0, g_name_addr,
+             g_flag_meta | g_flag_resolved, 0);
   GNUstepObjCClassDescriptor descriptor(m_process_sp, g_class_addr + 1);
   EXPECT_FALSE(descriptor.IsValid());
 }
@@ -316,8 +324,11 @@ TEST_P(GNUstepClassDescriptorTest, RejectsMisalignedAddress) {
 TEST_P(GNUstepClassDescriptorTest, RejectsNullNamePointer) {
   WriteClass(g_class_addr, g_metaclass_addr, g_superclass_addr, /*name=*/0,
              g_flag_resolved, 42);
+  WriteClass(g_metaclass_addr, g_metaclass_addr, 0, g_name_addr,
+             g_flag_meta | g_flag_resolved, 0);
   GNUstepObjCClassDescriptor descriptor(m_process_sp, g_class_addr);
   EXPECT_FALSE(descriptor.IsValid());
+  EXPECT_EQ(GetProcess().m_low_address_reads, 0u);
 }
 
 /// A name that never terminates is not a class name, and must not drag in
@@ -356,6 +367,7 @@ TEST_P(GNUstepClassDescriptorTest, RejectsNullMetaclass) {
              g_flag_resolved, 42);
   GNUstepObjCClassDescriptor descriptor(m_process_sp, g_class_addr);
   EXPECT_FALSE(descriptor.IsValid());
+  EXPECT_EQ(process.m_low_address_reads, 0u);
 }
 
 /// Tagged pointer payloads are shifted by the tag width, and a signed payload
