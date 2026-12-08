@@ -107,9 +107,9 @@ int main() {
 
 // Evaluate without a user exception breakpoint. The expression's internal
 // exception breakpoint must stop the throw and restore the caller's frame.
-// RUN: %lldb %inferior_abi -b -o "breakpoint set -n main" -o run \
+// RUN: %if python %{ %lldb %inferior_abi -b -o "breakpoint set -n main" -o run \
 // RUN:     -o "script thread = lldb.process.GetSelectedThread(); frame = thread.GetFrameAtIndex(0); pc = frame.GetPC(); options = lldb.SBExpressionOptions(); options.SetTrapExceptions(True); options.SetUnwindOnError(True); result = frame.EvaluateExpression('thrower()', options); print('throw failed:', result.GetError().Fail()); frame = thread.GetFrameAtIndex(0); print('restored main:', frame.GetFunctionName() == 'main' and frame.GetPC() == pc); print('next expression:', frame.EvaluateExpression('6 * 7', options).GetValueAsSigned(-1))" \
-// RUN:     -- %t | FileCheck %s --check-prefix=EXPR
+// RUN:     -- %t | FileCheck %s --check-prefix=EXPR %}
 // EXPR:      {{^}}throw failed: True
 // EXPR-NEXT: {{^}}restored main: True
 // EXPR-NEXT: {{^}}next expression: 42
