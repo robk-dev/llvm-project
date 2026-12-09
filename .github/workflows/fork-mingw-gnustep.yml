@@ -1,0 +1,199 @@
+# Fork-only: validates the GNUstep series on Windows, where Smart App Control
+# keeps the local machine from running a fresh LLVM build. Not for upstream.
+name: "[fork-only] LLDB GNUstep tests on Windows UCRT64"
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'ci/codex-mingw-validation'
+
+jobs:
+  mingw:
+    name: Windows MSVC host, GNUstep UCRT64 inferiors
+    runs-on: windows-2022
+    timeout-minutes: 345
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install tools
+        run: |
+          choco install -y --no-progress ninja swig make
+          python -m pip install --quiet psutil packaging pexpect
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make
+            mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-libffi
+            mingw-w64-ucrt-x86_64-gnutls mingw-w64-ucrt-x86_64-icu
+            mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-libxslt
+      - name: Build GNUstep UCRT64 and run the runtime smoke test
+        shell: msys2 {0}
+        run: bash .github/workflows/gnustep-support/build-gnustep-ucrt64.sh
+      - name: Setup sccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          max-size: 4G
+          key: lldb-gnustep-windows-ucrt64
+          variant: sccache
+      - name: Configure
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $sysroot = ($env:MSYS2_LOCATION + '/ucrt64').Replace('\', '/')
+          $prefix = "$sysroot/gnustep-lldb"
+          # CMake substitutes this into Python string literals in lit.site.cfg.py.
+          # A Windows path containing \x64 would otherwise become a hex escape.
+          $py = (Get-Command python).Source.Replace('\', '/')
+          cmake -G Ninja -S llvm -B build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DLLVM_ENABLE_ASSERTIONS=ON `
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+            -DLLVM_ENABLE_LLD=ON `
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
+            -DLLVM_ENABLE_PROJECTS="clang;lldb;lld" `
+            -DCLANG_ENABLE_CIR=OFF `
+            -DLLVM_TARGETS_TO_BUILD=X86 `
+            -DLLVM_PARALLEL_LINK_JOBS=2 `
+            -DLLDB_ENABLE_PYTHON=ON -DPython3_EXECUTABLE="$py" `
+            -DLLDB_TEST_OBJC_GNUSTEP=On `
+            -DLLDB_TEST_OBJC_GNUSTEP_DIR="$prefix" `
+            -DLLDB_TEST_OBJC_GNUSTEP_BASE_DIR="$prefix" `
+            -DLLDB_TEST_TRIPLE=x86_64-w64-windows-gnu -DLLDB_TEST_SYSROOT="$sysroot"
+      - name: Verify configured Python executables
+        run: |
+          @'
+          import ast
+          from pathlib import Path
+          import subprocess
+
+          for suite in ("API", "Shell"):
+              site = Path("build/tools/lldb/test") / suite / "lit.site.cfg.py"
+              tree = ast.parse(site.read_text(), filename=str(site))
+              assignments = [
+                  node for node in tree.body
+                  if isinstance(node, ast.Assign)
+                  and any(
+                      isinstance(target, ast.Attribute)
+                      and isinstance(target.value, ast.Name)
+                      and target.value.id == "config"
+                      and target.attr == "python_executable"
+                      for target in node.targets
+                  )
+              ]
+              if len(assignments) != 1:
+                  raise RuntimeError(f"{site}: expected one Python executable")
+              executable = ast.literal_eval(assignments[0].value)
+              cmd = [executable, "-c", "import sys; print(sys.executable)"]
+              print(f"{site}: {cmd!r}", flush=True)
+              if not Path(executable).is_file():
+                  raise RuntimeError(f"{site}: missing executable {executable!r}")
+              subprocess.run(cmd, check=True)
+          '@ | python -
+      - name: Build
+        run: |
+          ninja -C build lldb lldb-test clang lld FileCheck count not split-file `
+            llvm-config llvm-nm llvm-objcopy llvm-strip `
+            LanguageRuntimeObjCGNUstepTests LanguageObjCTests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          sccache --show-stats
+      - name: Verify lit configuration tool
+        run: build\bin\llvm-config.exe --assertion-mode --build-mode --targets-built
+      - name: Unit tests
+        run: |
+          build\tools\lldb\unittests\LanguageRuntime\ObjC\GNUstepObjCRuntime\LanguageRuntimeObjCGNUstepTests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build\tools\lldb\unittests\Language\ObjC\LanguageObjCTests.exe
+      - name: GNUstep tests
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $sysroot = "$env:MSYS2_LOCATION/ucrt64"
+          $env:PATH = "$sysroot/gnustep-lldb/bin;$sysroot/bin;$env:PATH"
+          # Makefile.rules needs coreutils (dirname, pwd, cp).
+          $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH"
+          python build\bin\llvm-lit.py -v --filter=objc-gnustep `
+            build\tools\lldb\test\Shell build\tools\lldb\test\API 2>&1 | Tee-Object lit-ucrt64.log
+          $litExitCode = $LASTEXITCODE
+          $bad = Select-String -Path lit-ucrt64.log -Pattern '^(FAIL|UNRESOLVED|XPASS): '
+          $skipped = Select-String -Path lit-ucrt64.log -Pattern '^(UNSUPPORTED|SKIPPED): '
+          $skipped
+          $unexpected = $skipped | Where-Object { $_.Line -notmatch '^UNSUPPORTED: lldb-shell :: Expr/objc-gnustep-symbols-add[.]m ' }
+          if ($unexpected) { throw "Unexpected GNUstep skips: $unexpected" }
+          if ($bad) { $bad; exit 1 }
+          if ($litExitCode) { exit $litExitCode }
+          if (-not (Select-String -Path lit-ucrt64.log -Pattern '^PASS: ' -Quiet)) { throw 'no test passed' }
+      - name: Diagnose the formatter fixture
+        if: always()
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $sysroot = "$env:MSYS2_LOCATION/ucrt64"
+          $env:PATH = "$sysroot/gnustep-lldb/bin;$sysroot/bin;$env:PATH"
+          $exe = Get-ChildItem build/lldb-test-build/lang/objc-gnustep/data-formatters -Recurse -Filter a.out | Select-Object -First 1
+          if (-not $exe) { "no fixture built"; exit 0 }
+          $copy = Join-Path $exe.DirectoryName "fixture.exe"
+          Copy-Item $exe.FullName $copy
+          "== direct run"
+          $p = Start-Process -FilePath $copy -Wait -PassThru -NoNewWindow
+          "direct exit: 0x{0:x8}" -f $p.ExitCode
+          "== stack at the fault"
+          build\bin\lldb.exe -b -o "settings set interpreter.stop-command-source-on-error false" `
+            -o "settings set plugin.object-file.pe-coff.abi gnu" -o run -o "register read" `
+            -o "memory read --format A --count 48 `$rsp" $copy 2>&1 | Select-Object -First 200
+          "== step over main"
+          $diag = @'
+          import lldb
+          def __lldb_init_module(debugger, _):
+              target = debugger.GetSelectedTarget()
+              target.BreakpointCreateByName("main")
+              process = target.LaunchSimple(None, None, ".")
+              thread = process.GetSelectedThread()
+              for _ in range(400):
+                  if process.GetState() != lldb.eStateStopped:
+                      print("process state", process.GetState(), flush=True)
+                      break
+                  frame = thread.GetFrameAtIndex(0)
+                  print("at", frame.GetFunctionName(), frame.GetLineEntry().GetLine(),
+                        thread.GetStopDescription(200), flush=True)
+                  if thread.GetStopReason() not in (lldb.eStopReasonBreakpoint,
+                                                    lldb.eStopReasonPlanComplete,
+                                                    lldb.eStopReasonTrace):
+                      break
+                  thread.StepOver()
+          '@
+          Set-Content -Path diag.py -Value $diag
+          build\bin\lldb.exe -b -o "settings set plugin.object-file.pe-coff.abi gnu" `
+            -o "command script import diag.py" $copy 2>&1 | Select-Object -First 200
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-ucrt64-logs
+          path: |
+            lit-ucrt64.log
+            build/tools/lldb/test/API/lit.site.cfg.py
+            build/tools/lldb/test/Shell/lit.site.cfg.py
+            build/tools/lldb/test/**/Output/**/*.log
+            build/lldb-test-build/lang/objc-gnustep/**/*.log
+          if-no-files-found: ignore

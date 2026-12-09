@@ -1112,7 +1112,15 @@ def run_to_breakpoint_do_run(
         test.assertEqual(
             num_threads,
             1,
-            "Expected 1 thread to stop at breakpoint, %d did." % (num_threads),
+            (
+                f"Expected 1 thread to stop at breakpoint, {num_threads} did. "
+                f"{processStateInfo(process)}. Breakpoint: {bkpt}. "
+                "Threads:\n" + "\n".join(
+                    str(t) + "\n" + "\n".join(str(f) for f in list(t)[:12])
+                    for t in process
+                )
+                if num_threads != 1 else None
+            ),
         )
     else:
         test.assertGreater(num_threads, 0, "No threads stopped at breakpoint")
