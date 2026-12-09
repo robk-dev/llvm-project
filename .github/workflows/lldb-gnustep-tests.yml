@@ -4,6 +4,8 @@ permissions:
   contents: read
 
 on:
+  push:
+    branches: [ci/codex-linux-guard]
   workflow_dispatch:
   schedule:
     # Daily, to catch breakage from changes outside the paths below.
@@ -44,7 +46,7 @@ concurrency:
 
 jobs:
   check_lldb_gnustep:
-    if: github.repository_owner == 'llvm'
+    if: github.repository_owner == 'robk-dev'
     name: Test LLDB against GNUstep libobjc2
     runs-on: ubuntu-26.04
     timeout-minutes: 120
@@ -118,8 +120,7 @@ jobs:
             -DLLDB_ENABLE_PYTHON=ON \
             -DLLDB_ENFORCE_STRICT_TEST_REQUIREMENTS=ON \
             -DLLDB_TEST_OBJC_GNUSTEP=On \
-            -DLLDB_TEST_OBJC_GNUSTEP_DIR="$PWD/gnustep-install" \
-            -DLLDB_TEST_OBJC_GNUSTEP_BASE_DIR="$PWD/gnustep-install"
+            -DLLDB_TEST_OBJC_GNUSTEP_DIR="$PWD/gnustep-install"
           # What the objc-gnustep Shell and API tests run, rather than all of
           # lldb-test-depends. Building lldb also builds its Python module,
           # and lit itself needs llvm-config.
