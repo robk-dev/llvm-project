@@ -1,0 +1,88 @@
+name: "[fork-only] LLDB ObjC tests on macOS"
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ci/codex-macos-validation]
+  workflow_dispatch:
+
+env:
+  BASE: 18d06f9f110d5b642c08af4f89feca8161076fc5
+  OBJC_FILTER: "lang/objc|data-formatter-objc"
+
+jobs:
+  objc-macos:
+    if: github.repository_owner == 'robk-dev'
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [series]
+    name: ${{ matrix.job }}
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Set up
+        run: |
+          brew install ninja ccache swig
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install psutil pexpect packaging
+          sudo DevToolsSecurity -enable
+          sudo dseditgroup -o edit -a "$USER" -t user _developer
+          ccache -M 20G
+          sw_vers; xcodebuild -version; xcrun --show-sdk-path
+          mkdir -p "$RUNNER_TEMP/logs"
+      - name: Check out the series base
+        if: matrix.job == 'series'
+        run: |
+          printf 'SERIES_TIP=%s\n' "$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          git checkout -q "$BASE"
+      - name: Configure
+        run: |
+          cmake -G Ninja -S llvm -B build \
+            -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=ON \
+            -DLLVM_ENABLE_PROJECTS="clang;lldb" \
+            -DLLVM_TARGETS_TO_BUILD=AArch64 -DLLVM_CCACHE_BUILD=ON -DCLANG_ENABLE_CIR=OFF \
+            -DLLDB_USE_SYSTEM_DEBUGSERVER=ON -DLLDB_ENABLE_PYTHON=ON \
+            -DLLDB_INCLUDE_TESTS=ON \
+            -DPython3_EXECUTABLE="$RUNNER_TEMP/venv/bin/python3"
+      - name: Build
+        run: ninja -C build lldb-test-depends LLDBFormatterTests
+
+      # series: the ObjC tests at the base, then at the tip.
+      - name: ObjC tests at the series base
+        if: matrix.job == 'series'
+        run: |
+          L="$RUNNER_TEMP/logs"
+          build/bin/llvm-lit -v --filter="$OBJC_FILTER" build/tools/lldb/test/API \
+            > "$L/base-api.log" 2>&1 || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):|^  [A-Z]' "$L/base-api.log" || true
+      - name: ObjC tests at the series tip
+        if: matrix.job == 'series'
+        run: |
+          L="$RUNNER_TEMP/logs"
+          git checkout -q "$SERIES_TIP"
+          ninja -C build lldb-test-depends
+          build/bin/llvm-lit -v --filter="$OBJC_FILTER" build/tools/lldb/test/API \
+            > "$L/tip-api.log" 2>&1 || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):|^  [A-Z]' "$L/tip-api.log" || true
+          cd "$L"
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):' base-api.log | sed -E 's/ \([0-9]+ of [0-9]+\)$//' | sort > base.fail || true
+          grep -E '^(FAIL|XPASS|UNRESOLVED|TIMEOUT):' tip-api.log | sed -E 's/ \([0-9]+ of [0-9]+\)$//' | sort > tip.fail || true
+          echo "Failing at the tip but not at the base:"
+          comm -13 base.fail tip.fail | tee new.fail
+          test ! -s new.fail
+          grep -q '^PASS: ' base-api.log
+          grep -q '^PASS: ' tip-api.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.job }}
+          path: ${{ runner.temp }}/logs
