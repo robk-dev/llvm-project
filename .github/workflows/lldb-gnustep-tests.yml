@@ -4,6 +4,8 @@ permissions:
   contents: read
 
 on:
+  push:
+    branches: [ci/codex-linux-recheck]
   workflow_dispatch:
   schedule:
     # Daily, to catch breakage from changes outside the paths below.
@@ -44,7 +46,7 @@ concurrency:
 
 jobs:
   check_lldb_gnustep:
-    if: github.repository_owner == 'llvm'
+    if: github.repository_owner == 'robk-dev'
     name: Test LLDB against GNUstep libobjc2
     runs-on: ubuntu-26.04
     timeout-minutes: 120
@@ -125,6 +127,8 @@ jobs:
           # and lit itself needs llvm-config.
           ninja -C build lldb lldb-server lldb-test clang FileCheck count not \
             split-file llvm-config llvm-nm llvm-objcopy llvm-strip
+          # Fork-only: also the GNUstep unit tests.
+          ninja -C build LanguageRuntimeObjCGNUstepTests LanguageObjCTests
       - name: Verify lit configuration tool
         run: build/bin/llvm-config --assertion-mode --build-mode --targets-built
       - name: GNUstep tests
@@ -143,3 +147,9 @@ jobs:
             exit 1
           fi
           grep -E '^PASS: ' lit.log > /dev/null
+      - name: Unit and BuildScript tests (fork-only)
+        if: always()
+        run: |
+          build/tools/lldb/unittests/LanguageRuntime/ObjC/GNUstepObjCRuntime/LanguageRuntimeObjCGNUstepTests
+          build/tools/lldb/unittests/Language/ObjC/LanguageObjCTests
+          build/bin/llvm-lit -v build/tools/lldb/test/Shell/BuildScript
