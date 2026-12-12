@@ -36,10 +36,10 @@ namespace lldb_private {
 /// the pointer size alone.
 ///
 /// Classes emitted by the compiler are only fully formed once the runtime has
-/// resolved them (`objc_class_flag_resolved`): before that, `super_class` may
-/// still hold the superclass *name* rather than a Class, and `instance_size`
-/// holds the negated size of just this class's own ivars. Both are therefore
-/// only reported for resolved classes.
+/// resolved them (`objc_class_flag_resolved`): before that, `instance_size`
+/// holds the negated size of just this class's own ivars, and on Windows
+/// `super_class` is still null until the runtime fills it in. Both are
+/// therefore only reported for resolved classes.
 class GNUstepObjCClassDescriptor : public ObjCLanguageRuntime::ClassDescriptor {
 public:
   GNUstepObjCClassDescriptor(lldb::ProcessSP process_sp,
